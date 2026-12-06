@@ -1,0 +1,40 @@
+# Escala horizontal. O processor-service é o gargalo (ffmpeg é CPU-bound): mais réplicas
+# consomem a fila em paralelo. Alternativa: KEDA escalando pelo tamanho da fila (k8s/optional).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: processor-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: processor-service }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+  behavior:
+    # Sobe rápido no pico; desce devagar para não matar workers com vídeo em andamento.
+    scaleDown: { stabilizationWindowSeconds: 300 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: video-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: video-service }
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: auth-service }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }

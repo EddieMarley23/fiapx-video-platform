@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>FIAP X - Processador de Vídeos</title>
+	<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+	<header>
+		<h1>FIAP X <span>Processador de Vídeos</span></h1>
+		<div id="session" hidden>
+			<span id="user-email"></span>
+			<button id="logout" class="secondary">Sair</button>
+		</div>
+	</header>
+
+	<main>
+		<section id="auth-view" class="card">
+			<div class="tabs">
+				<button id="tab-login" class="tab active">Entrar</button>
+				<button id="tab-register" class="tab">Criar conta</button>
+			</div>
+			<form id="auth-form">
+				<label id="name-field" hidden>Nome <input id="name" autocomplete="name" /></label>
+				<label>E-mail <input id="email" type="email" required autocomplete="email" /></label>
+				<label>Senha <input id="password" type="password" required minlength="8" autocomplete="current-password" /></label>
+				<button type="submit" id="auth-submit">Entrar</button>
+			</form>
+			<p id="auth-message" class="message"></p>
+		</section>
+
+		<section id="app-view" hidden>
+			<div class="card">
+				<h2>Enviar vídeos</h2>
+				<p class="hint">Selecione um ou mais vídeos (mp4, avi, mov, mkv, wmv, flv, webm). Eles entram numa fila e são processados em paralelo; você pode sair da página.</p>
+				<form id="upload-form">
+					<input type="file" id="files" accept="video/*,.mkv,.flv,.wmv" multiple required />
+					<button type="submit">Processar</button>
+				</form>
+				<progress id="upload-progress" max="100" value="0" hidden></progress>
+				<p id="upload-message" class="message"></p>
+			</div>
+
+			<div class="card">
+				<div class="list-header">
+					<h2>Meus vídeos</h2>
+					<small id="refresh-info">atualiza a cada 3s</small>
+				</div>
+				<table>
+					<thead>
+						<tr><th>Arquivo</th><th>Status</th><th>Frames</th><th>Enviado em</th><th></th></tr>
+					</thead>
+					<tbody id="videos"></tbody>
+				</table>
+				<p id="empty" class="hint" hidden>Nenhum vídeo enviado ainda.</p>
+			</div>
+		</section>
+	</main>
+	<script src="/app.js"></script>
+</body>
+</html>

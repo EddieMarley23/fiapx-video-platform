@@ -1,0 +1,97 @@
+server:
+  port: ${SERVER_PORT:8082}
+  # Termina as requisições em andamento (inclusive uploads) antes de desligar o pod.
+  shutdown: graceful
+
+spring:
+  application:
+    name: video-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/video_db}
+    username: ${SPRING_DATASOURCE_USERNAME:fiapx}
+    password: ${SPRING_DATASOURCE_PASSWORD:fiapx}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      # Uploads vão para disco temporário, não para a memória.
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:1GB}
+      max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:5GB}
+      file-size-threshold: 1MB
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    # O relay do outbox espera o "confirm" do broker antes de marcar a mensagem como publicada.
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: 3
+          initial-interval: 1s
+          multiplier: 2
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  cache:
+    type: redis
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    # Broker e cache fora do ar não tiram o pod de rotação: o outbox segura os eventos e a
+    # listagem cai para o banco.
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+springdoc:
+  api-docs:
+    path: /api/videos/v3/api-docs
+  swagger-ui:
+    path: /api/videos/swagger-ui.html
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-secret-change-me}
+    issuer: ${JWT_ISSUER:fiapx-auth}
+
+app:
+  upload:
+    max-files-per-request: ${UPLOAD_MAX_FILES:10}
+  outbox:
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:500}
+    batch-size: 50
+  cache:
+    video-list-ttl: 60s
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:8333}
+    region: ${STORAGE_REGION:us-east-1}
+    access-key: ${STORAGE_ACCESS_KEY:fiapx}
+    secret-key: ${STORAGE_SECRET_KEY:fiapx-secret}
+    bucket: ${STORAGE_BUCKET:fiapx-videos}

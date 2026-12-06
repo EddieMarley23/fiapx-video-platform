@@ -1,0 +1,13 @@
+# Variante para desenvolvimento: empacota o .jar já compilado no host (./mvnw package), sem
+# baixar dependências dentro do Docker. Usada quando SERVICE_DOCKERFILE=Dockerfile.local no .env.
+FROM eclipse-temurin:21-jre-alpine
+ARG SERVICE
+ARG INSTALL_FFMPEG=false
+RUN if [ "$INSTALL_FFMPEG" = "true" ]; then apk add --no-cache ffmpeg; fi && \
+    addgroup -S app && adduser -S app -G app && \
+    mkdir -p /tmp/fiapx-processor && chown app:app /tmp/fiapx-processor
+WORKDIR /app
+COPY --chown=app:app ${SERVICE}/target/${SERVICE}.jar app.jar
+USER app:app
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["java", "-jar", "app.jar"]

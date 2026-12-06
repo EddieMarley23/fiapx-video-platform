@@ -1,0 +1,61 @@
+server:
+  # Só expõe health e métricas; o trabalho do serviço vem da fila.
+  port: ${SERVER_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: processor-service
+  lifecycle:
+    timeout-per-shutdown-phase: 60s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        # Vídeos processados em paralelo por réplica. Mais vazão = mais réplicas (HPA/--scale).
+        concurrency: ${PROCESSOR_CONCURRENCY:2}
+        max-concurrency: ${PROCESSOR_MAX_CONCURRENCY:4}
+        # Um vídeo por consumidor: os outros esperam na fila, não na memória do worker.
+        prefetch: 1
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: ${PROCESSOR_MAX_RETRIES:3}
+          initial-interval: ${PROCESSOR_RETRY_INTERVAL:2s}
+          multiplier: 2
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    rabbit:
+      enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        fiapx.video.processing: true
+
+app:
+  work-dir: ${PROCESSOR_WORK_DIR:${java.io.tmpdir}/fiapx-processor}
+  ffmpeg:
+    binary: ${FFMPEG_BINARY:ffmpeg}
+    fps: ${FRAMES_PER_SECOND:1}
+    timeout: ${PROCESSING_TIMEOUT:30m}
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:8333}
+    region: ${STORAGE_REGION:us-east-1}
+    access-key: ${STORAGE_ACCESS_KEY:fiapx}
+    secret-key: ${STORAGE_SECRET_KEY:fiapx-secret}
+    bucket: ${STORAGE_BUCKET:fiapx-videos}

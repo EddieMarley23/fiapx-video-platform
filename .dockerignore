@@ -1,0 +1,8 @@
+**/target
+.git
+.idea
+.github
+docs
+k8s
+infra
+scripts

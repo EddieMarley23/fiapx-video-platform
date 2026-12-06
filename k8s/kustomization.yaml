@@ -1,0 +1,57 @@
+# kubectl apply -k k8s/
+# Em nuvem, a pasta infra/ é trocada por serviços gerenciados (RDS, ElastiCache, Amazon MQ, S3, SES)
+# e só as URLs do ConfigMap mudam.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fiapx
+
+resources:
+  - namespace.yaml
+  - infra/postgres.yaml
+  - infra/redis.yaml
+  - infra/rabbitmq.yaml
+  - infra/seaweedfs.yaml
+  - infra/mailpit.yaml
+  - apps/auth-service.yaml
+  - apps/video-service.yaml
+  - apps/processor-service.yaml
+  - apps/notification-service.yaml
+  - apps/hpa.yaml
+  - gateway/kong.yaml
+
+configMapGenerator:
+  - name: fiapx-config
+    literals:
+      - JWT_ISSUER=fiapx-auth
+      - RABBITMQ_HOST=rabbitmq
+      - REDIS_HOST=redis
+      - STORAGE_ENDPOINT=http://seaweedfs:8333
+      - STORAGE_BUCKET=fiapx-videos
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - APP_PUBLIC_URL=http://localhost:30900
+  - name: postgres-init
+    files: [infra/init.sql]
+  - name: seaweedfs-s3
+    files: [infra/s3.json]
+  - name: kong-config
+    files: [gateway/kong.yml]
+
+secretGenerator:
+  - name: fiapx-secrets
+    envs: [secrets.env]
+
+# O pipeline de CD troca as tags pelo SHA do commit (kustomize edit set image).
+images:
+  - name: fiapx/auth-service
+    newName: ghcr.io/OWNER/fiapx-auth-service
+    newTag: latest
+  - name: fiapx/video-service
+    newName: ghcr.io/OWNER/fiapx-video-service
+    newTag: latest
+  - name: fiapx/processor-service
+    newName: ghcr.io/OWNER/fiapx-processor-service
+    newTag: latest
+  - name: fiapx/notification-service
+    newName: ghcr.io/OWNER/fiapx-notification-service
+    newTag: latest

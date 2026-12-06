@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "fiapx",
+      "credentials": [{ "accessKey": "fiapx", "secretKey": "fiapx-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

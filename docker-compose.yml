@@ -1,0 +1,190 @@
+# FIAP X - stack completa local.
+#
+#   cp .env.example .env
+#   docker compose up -d --build
+#   docker compose up -d --scale processor-service=4     # mais workers em paralelo
+#
+# Entradas: aplicação http://localhost:9000 | Grafana :3000 | RabbitMQ :15672 | Mailpit :8025
+# Só o gateway (Kong) é exposto para a aplicação; os serviços ficam na rede interna.
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks: [fiapx]
+
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-fiapx}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-fiapx}
+
+x-storage-env: &storage-env
+  STORAGE_ENDPOINT: http://seaweedfs:8333
+  STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-fiapx}
+  STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-fiapx-secret}
+  STORAGE_BUCKET: fiapx-videos
+
+services:
+  # ---------------------------------------------------------------- infraestrutura
+  postgres:
+    <<: *service-defaults
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fiapx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fiapx}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fiapx} -d video_db"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    <<: *service-defaults
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  rabbitmq:
+    <<: *service-defaults
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-fiapx}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-fiapx}
+    ports: ["${RABBITMQ_UI_PORT:-15672}:15672"]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+
+  # Object storage S3-compatível para os vídeos e os .zip.
+  seaweedfs:
+    <<: *service-defaults
+    image: chrislusf/seaweedfs:3.97
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    volumes:
+      - seaweedfs-data:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+
+  mailpit:
+    <<: *service-defaults
+    image: axllent/mailpit:v1.27
+    ports: ["${MAILPIT_UI_PORT:-8025}:8025"]
+
+  # ---------------------------------------------------------------- microsserviços
+  auth-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: "${SERVICE_DOCKERFILE:-Dockerfile}", args: { SERVICE: auth-service } }
+    image: fiapx/auth-service:local
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/auth_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-fiapx}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-fiapx}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      JWT_ISSUER: ${JWT_ISSUER:-fiapx-auth}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-60}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  video-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: "${SERVICE_DOCKERFILE:-Dockerfile}", args: { SERVICE: video-service } }
+    image: fiapx/video-service:local
+    environment:
+      <<: [*rabbit-env, *storage-env]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/video_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-fiapx}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-fiapx}
+      REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      JWT_ISSUER: ${JWT_ISSUER:-fiapx-auth}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+
+  processor-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: "${SERVICE_DOCKERFILE:-Dockerfile}", args: { SERVICE: processor-service, INSTALL_FFMPEG: "true" } }
+    image: fiapx/processor-service:local
+    environment:
+      <<: [*rabbit-env, *storage-env]
+      PROCESSOR_CONCURRENCY: ${PROCESSOR_CONCURRENCY:-2}
+      PROCESSOR_MAX_CONCURRENCY: ${PROCESSOR_MAX_CONCURRENCY:-2}
+      FRAMES_PER_SECOND: ${FRAMES_PER_SECOND:-1}
+    deploy:
+      replicas: ${PROCESSOR_REPLICAS:-2}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+
+  notification-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: "${SERVICE_DOCKERFILE:-Dockerfile}", args: { SERVICE: notification-service } }
+    image: fiapx/notification-service:local
+    environment:
+      <<: *rabbit-env
+      REDIS_HOST: redis
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      APP_PUBLIC_URL: http://localhost:${GATEWAY_PORT:-9000}
+      NOTIFY_ON_SUCCESS: ${NOTIFY_ON_SUCCESS:-true}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- borda
+  kong:
+    <<: *service-defaults
+    image: kong:3.7
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      KONG_ADMIN_LISTEN: "off"
+      KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE: 5g
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+    volumes: [./infra/kong/kong.yml:/kong/kong.yml:ro]
+    ports: ["${GATEWAY_PORT:-9000}:8000"]
+    depends_on: [auth-service, video-service]
+
+  # ---------------------------------------------------------------- observabilidade
+  prometheus:
+    <<: *service-defaults
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+
+  grafana:
+    <<: *service-defaults
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fiapx-overview.json
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["${GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus]
+
+networks:
+  fiapx:
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+  seaweedfs-data:
+  prometheus-data:
+  grafana-data:

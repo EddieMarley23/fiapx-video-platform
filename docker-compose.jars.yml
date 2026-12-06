@@ -1,0 +1,31 @@
+# Override de desenvolvimento: roda os serviços a partir dos .jar compilados no host, sem
+# "docker build" (útil quando o build de imagens está lento ou instável na máquina).
+#
+#   ./mvnw -DskipTests package
+#   docker compose -f docker-compose.yml -f docker-compose.jars.yml up -d
+
+x-jar-runtime: &jar-runtime
+  image: eclipse-temurin:21-jre-alpine
+  build: !reset null
+  working_dir: /app
+  environment: &jvm
+    JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+
+services:
+  auth-service:
+    <<: *jar-runtime
+    volumes: ["./auth-service/target/auth-service.jar:/app/app.jar:ro"]
+    entrypoint: ["java", "-jar", "/app/app.jar"]
+  video-service:
+    <<: *jar-runtime
+    volumes: ["./video-service/target/video-service.jar:/app/app.jar:ro"]
+    entrypoint: ["java", "-jar", "/app/app.jar"]
+  notification-service:
+    <<: *jar-runtime
+    volumes: ["./notification-service/target/notification-service.jar:/app/app.jar:ro"]
+    entrypoint: ["java", "-jar", "/app/app.jar"]
+  processor-service:
+    <<: *jar-runtime
+    volumes: ["./processor-service/target/processor-service.jar:/app/app.jar:ro"]
+    # A imagem base não tem ffmpeg: instala na subida do container.
+    entrypoint: ["sh", "-c", "apk add --no-cache ffmpeg >/dev/null && exec java -jar /app/app.jar"]

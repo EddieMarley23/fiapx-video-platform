@@ -1,0 +1,42 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/auth_db}
+    username: ${SPRING_DATASOURCE_USERNAME:fiapx}
+    password: ${SPRING_DATASOURCE_PASSWORD:fiapx}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # O esquema é responsabilidade do Flyway (src/main/resources/db/migration).
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+springdoc:
+  api-docs:
+    path: /api/auth/v3/api-docs
+  swagger-ui:
+    path: /api/auth/swagger-ui.html
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-secret-change-me}
+    issuer: ${JWT_ISSUER:fiapx-auth}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}

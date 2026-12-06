@@ -1,0 +1,44 @@
+# Kong em modo DB-less: o único ponto de entrada da aplicação.
+_format_version: "3.0"
+
+services:
+  - name: auth-service
+    url: http://auth-service:8081
+    routes:
+      - name: auth
+        paths: [/api/auth]
+        strip_path: false
+    plugins:
+      # Freia força bruta no login/cadastro.
+      - name: rate-limiting
+        config:
+          minute: 30
+          policy: local
+          limit_by: ip
+
+  - name: video-service
+    url: http://video-service:8082
+    # Uploads grandes: tempo de sobra para o envio do arquivo.
+    connect_timeout: 10000
+    write_timeout: 600000
+    read_timeout: 600000
+    routes:
+      - name: videos
+        paths: [/api/videos]
+        strip_path: false
+      - name: web-ui
+        paths: ["/"]
+        strip_path: false
+
+plugins:
+  # Propaga um id de correlação para os serviços (aparece nos logs).
+  - name: correlation-id
+    config:
+      header_name: X-Correlation-ID
+      generator: uuid
+      echo_downstream: true
+  - name: prometheus
+    config:
+      status_code_metrics: true
+      latency_metrics: true
+      per_consumer: false

@@ -1,0 +1,143 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ------------------------------------------------------------------ CI
+  test:
+    name: Testes - ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth-service, video-service, processor-service, notification-service]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # o SonarQube usa o histórico
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Unitários + BDD (Cucumber) + integração (Testcontainers: PostgreSQL, RabbitMQ, Redis, S3,
+      # SMTP). O build falha se a cobertura de linhas ficar abaixo de 80%.
+      - name: Build e testes
+        run: ./mvnw -B -pl ${{ matrix.service }} -am verify
+
+      - name: Relatórios de cobertura e BDD
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ matrix.service }}
+          path: |
+            ${{ matrix.service }}/target/site/jacoco-merged/
+            ${{ matrix.service }}/target/cucumber-report.html
+          if-no-files-found: ignore
+
+      # Opcional: configure o secret SONAR_TOKEN e as variables SONAR_ORGANIZATION e
+      # SONAR_PROJECT_KEY_PREFIX (SonarCloud) para habilitar a análise com quality gate.
+      - name: Análise SonarQube
+        if: ${{ env.SONAR_TOKEN != '' }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+        run: |
+          ./mvnw -B -pl ${{ matrix.service }} org.sonarsource.scanner.maven:sonar-maven-plugin:5.0.0.4389:sonar \
+            -Dsonar.host.url="$SONAR_HOST_URL" \
+            -Dsonar.organization="${{ vars.SONAR_ORGANIZATION }}" \
+            -Dsonar.projectKey="${{ vars.SONAR_PROJECT_KEY_PREFIX }}${{ matrix.service }}" \
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco-merged/jacoco.xml \
+            -Dsonar.qualitygate.wait=true
+
+  # ------------------------------------------------------------------ CD: imagens
+  images:
+    name: Imagem - ${{ matrix.service }}
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { service: auth-service, ffmpeg: 'false' }
+          - { service: video-service, ffmpeg: 'false' }
+          - { service: processor-service, ffmpeg: 'true' }
+          - { service: notification-service, ffmpeg: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome da imagem
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fiapx-${{ matrix.service }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            SERVICE=${{ matrix.service }}
+            INSTALL_FFMPEG=${{ matrix.ffmpeg }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ------------------------------------------------------------------ CD: deploy
+  # Habilite criando a variable DEPLOY_ENABLED=true e o secret KUBE_CONFIG (kubeconfig do cluster),
+  # além dos secrets da aplicação (JWT_SECRET, POSTGRES_PASSWORD, RABBITMQ_PASSWORD, ...).
+  deploy:
+    name: Deploy no Kubernetes
+    needs: images
+    if: github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - uses: imranismail/setup-kustomize@v2
+      - name: Kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > ~/.kube/config
+      - name: Secrets da aplicação
+        working-directory: k8s
+        run: |
+          cat > secrets.env <<SECRETS
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
+          POSTGRES_USER=${{ vars.POSTGRES_USER || 'fiapx' }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          RABBITMQ_USERNAME=${{ vars.RABBITMQ_USERNAME || 'fiapx' }}
+          RABBITMQ_PASSWORD=${{ secrets.RABBITMQ_PASSWORD }}
+          STORAGE_ACCESS_KEY=${{ vars.STORAGE_ACCESS_KEY || 'fiapx' }}
+          STORAGE_SECRET_KEY=${{ secrets.STORAGE_SECRET_KEY }}
+          SECRETS
+      - name: Aplicar manifestos com as imagens deste commit
+        working-directory: k8s
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          for svc in auth-service video-service processor-service notification-service; do
+            kustomize edit set image "fiapx/$svc=ghcr.io/$owner/fiapx-$svc:${{ github.sha }}"
+          done
+          kubectl apply -k .
+          for svc in auth-service video-service processor-service notification-service kong; do
+            kubectl -n fiapx rollout status deployment/$svc --timeout=5m
+          done

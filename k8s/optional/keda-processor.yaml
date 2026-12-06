@@ -1,0 +1,30 @@
+# Opcional (requer KEDA instalado no cluster). Escala o processor-service pelo número de vídeos
+# esperando na fila, em vez da CPU: com 0 mensagens fica no mínimo; cada 5 vídeos na fila = +1 pod.
+# Para usar, remova o HPA do processor-service em apps/hpa.yaml e aplique este arquivo.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-auth
+  namespace: fiapx
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: rabbitmq-keda
+      key: host # amqp://usuario:senha@rabbitmq.fiapx:5672/
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: processor-service
+  namespace: fiapx
+spec:
+  scaleTargetRef: { name: processor-service }
+  minReplicaCount: 1
+  maxReplicaCount: 20
+  triggers:
+    - type: rabbitmq
+      metadata:
+        queueName: processor.video-uploaded
+        mode: QueueLength
+        value: "5"
+      authenticationRef: { name: rabbitmq-auth }

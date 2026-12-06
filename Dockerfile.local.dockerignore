@@ -1,0 +1,3 @@
+# Só os .jar compilados entram no contexto do build.
+*
+!*/target/*.jar
